@@ -77,7 +77,7 @@ import {
 } from "./storage";
 import { buildCookie, buildStamp } from "./geometry/buildStamp";
 import { projectExportNames, uniqueFileBase } from "./projectName";
-import { ChevronDown, Coffee, SaveCheck, Star, Upload } from "lucide-react";
+import { ChevronDown, Coffee, Play, SaveCheck, Star, Upload } from "lucide-react";
 
 const BMC_HREF = "https://www.buymeacoffee.com/vojtavozda";
 const BMC_SHOW_CLASS = "bmc-show-widget";
@@ -728,6 +728,30 @@ export default function App() {
           </Box>
         </Box>
         <Box sx={{ display: "flex", alignItems: "stretch", gap: 0.75 }}>
+          <Button
+            component="a"
+            href="https://youtu.be/abFZmfGNHxY"
+            target="_blank"
+            rel="noopener noreferrer"
+            size="small"
+            startIcon={<Play size={16} strokeWidth={2} />}
+            sx={{
+              textTransform: "none",
+              color: "primary.contrastText",
+              borderColor: "rgba(255,255,255,0.55)",
+              px: 1.25,
+              py: 0.15,
+              minHeight: 0,
+              "&:hover": {
+                borderColor: "#FF0000",
+                bgcolor: "#FF0000",
+                color: "#fff",
+              },
+            }}
+            variant="outlined"
+          >
+            Tutorial
+          </Button>
           <Button
             component="a"
             href="https://github.com/vojtavozda/cookieshaper"
