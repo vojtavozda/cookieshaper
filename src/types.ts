@@ -44,7 +44,7 @@ export const DEFAULT_PARAMS: CutterParams = {
   filletRadiusMm: 1,
   bevelLayerMm: 0.2,
   knifeHeightMm: 1,
-  knifeTipMm: 0,
+  knifeTipMm: 0.3,
   meshQuality: 3,
 };
 
@@ -173,7 +173,7 @@ export const THICKNESS_PRESETS: ThicknessPreset[] = [
       wallThicknessMm: 0.8,
       filletRadiusMm: 1,
       knifeHeightMm: 1,
-      knifeTipMm: 0,
+      knifeTipMm: 0.3,
       overallHeightMm: 12,
     }),
   },

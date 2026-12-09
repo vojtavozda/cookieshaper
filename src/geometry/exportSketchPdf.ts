@@ -171,6 +171,8 @@ export async function jpegFromImageUrl(
   url: string,
   maxSide = 2048,
   quality = 0.85,
+  /** Flip left↔right (background mirrored in the editor). */
+  flipX = false,
 ): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
   const img = new Image();
   img.decoding = "async";
@@ -192,6 +194,10 @@ export async function jpegFromImageUrl(
   if (!ctx) throw new Error("Canvas unavailable");
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, w, h);
+  if (flipX) {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+  }
   ctx.drawImage(img, 0, 0, w, h);
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

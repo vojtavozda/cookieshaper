@@ -17,6 +17,7 @@ dist-ssr
 # Local scratch / reference exports (not part of the app)
 sketches/
 private/
+local/
 
 # Editor directories and files
 .vscode/*

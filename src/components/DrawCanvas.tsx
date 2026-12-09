@@ -739,6 +739,8 @@ export function DrawCanvas({
   meshQualityRef.current = meshQuality;
   const showBackgroundRef = useRef(showBackground);
   showBackgroundRef.current = showBackground;
+  const traceOpenRef = useRef(traceOpen);
+  traceOpenRef.current = traceOpen;
   const traceTabRef = useRef(traceTab);
   traceTabRef.current = traceTab;
   const traceModeRef = useRef(traceMode);
@@ -776,6 +778,9 @@ export function DrawCanvas({
     linkSource?: SketchLinkSource;
     mmPerPx: number | null;
     quiet?: boolean;
+    layer?: "cutter" | "stamp";
+    showBackground?: boolean;
+    imagePanelOpen?: boolean;
   } | null>(null);
   const finishPendingDraftRestoreRef = useRef<(() => void) | null>(null);
   const finishPendingPdfImportRef = useRef<
@@ -2622,6 +2627,11 @@ export function DrawCanvas({
         stamp: stampRef.current ?? { ...DEFAULT_STAMP },
         stampOwnerId: stampOwnerRef.current?.id ?? null,
         linkSource: linkSourceRef.current,
+        layer: (stampLayerRef.current || !!stampOwnerRef.current
+          ? "stamp"
+          : "cutter") as "cutter" | "stamp",
+        showBackground: showBackgroundRef.current,
+        imagePanelOpen: traceOpenRef.current,
         bgPlace: bg.place,
         background: bg.blob,
       };
@@ -2730,12 +2740,8 @@ export function DrawCanvas({
           setSelection(null, true);
         }
       } else {
-        const preferClosed =
-          metasRef.current.find((m) => m.stampPlate && m.path.closed) ??
-          metasRef.current.find((m) => isCutterShape(m) && m.path.closed) ??
-          metasRef.current[metasRef.current.length - 1] ??
-          null;
-        if (preferClosed) setSelection(preferClosed, true);
+        // Opening a sketch / tab starts with nothing selected.
+        setSelection(null, true);
       }
       if (metasRef.current.some((m) => m.path.closed)) notifyClosedCurve();
     };
@@ -6525,6 +6531,7 @@ export function DrawCanvas({
     };
 
     extras.__setLayer = (layer: "cutter" | "stamp") => {
+      scheduleDraftSave();
       if (layer === "stamp") {
         stampLayerRef.current = true;
         if (modeRef.current !== "edit" && modeRef.current !== "curveEdit") {
@@ -6544,26 +6551,13 @@ export function DrawCanvas({
         } else {
           stampOwnerRef.current = null;
         }
+        // Keep a stamp item that is already selected; otherwise select nothing.
         const prefer =
           selectedRef.current &&
           (selectedRef.current.role === "feature" ||
             !!selectedRef.current.stampPlate)
             ? selectedRef.current
-            : (metasRef.current.find(
-                (m) =>
-                  m.stampPlate &&
-                  !m.plateFromCutter &&
-                  m.path.closed &&
-                  m.path.visible,
-              ) ??
-              metasRef.current.find(
-                (m) => m.role === "feature" && m.path.visible,
-              ) ??
-              metasRef.current.find(
-                (m) =>
-                  m.plateFromCutter && m.path.closed && m.path.visible,
-              ) ??
-              null);
+            : null;
         // Selection first so sync/restorePathDisplay cannot un-gray the wrong layer.
         setSelection(prefer, false);
         syncStampChrome();
@@ -6584,13 +6578,7 @@ export function DrawCanvas({
                   m.path.closed &&
                   m.path.visible,
               ) ??
-              metasRef.current.find(
-                (m) =>
-                  isCutterShape(m) &&
-                  !!m.derivedFromId &&
-                  m.path.closed &&
-                  m.path.visible,
-              ) ??
+              // Derived cutters (from a stamp plate) are locked — never select them.
               null);
         setSelection(prefer, false);
         syncStampChrome();
@@ -6879,8 +6867,8 @@ export function DrawCanvas({
       if (
         !meta ||
         meta.stampRim ||
-        meta.stampPlate ||
         meta.derivedFromId ||
+        meta.plateFromCutter ||
         !meta.path.closed ||
         meta.path.segments.length < 3 ||
         Math.abs(mm) < 1e-9
@@ -6905,6 +6893,9 @@ export function DrawCanvas({
       // Offset yields a polyline — treat every vertex as a corner
       meta.smooth = meta.path.segments.map(() => false);
       if (meta.role === "feature") styleFeature(meta);
+      else if (meta.stampPlate) styleStampPlate(meta);
+      // A linked cutter follows the plate.
+      syncLink();
       syncStampChrome();
       setSelection(meta, true);
     };
@@ -7350,11 +7341,42 @@ export function DrawCanvas({
       );
     };
 
+    /** Re-enter the saved layer and image visibility after a draft restore. */
+    const applyDraftView = (
+      layer: "cutter" | "stamp" | undefined,
+      showBg: boolean | undefined,
+      panelOpen?: boolean,
+    ) => {
+      if (layer) {
+        const inStamp = stampLayerRef.current || !!stampOwnerRef.current;
+        if ((layer === "stamp") !== inStamp) {
+          extras.__setLayer?.(layer);
+          // __setLayer may pick a curve — a restored tab starts unselected.
+          setSelection(null, true);
+        }
+      }
+      if (showBg !== undefined) {
+        showBackgroundRef.current = showBg;
+        setShowBackground(showBg);
+        extras.__setBgVisible?.(showBg);
+      }
+      if (panelOpen !== undefined) {
+        traceOpenRef.current = panelOpen;
+        setTraceOpen(panelOpen);
+        onImagePanelOpenChangeRef.current(panelOpen);
+      }
+    };
+
     finishPendingDraftRestoreRef.current = () => {
       const pending = pendingDraftRestoreRef.current;
       if (!pending) return;
       pendingDraftRestoreRef.current = null;
       applyDraftItems(pending.items, pending.stampOwnerId, pending.linkSource);
+      applyDraftView(
+        pending.layer,
+        pending.showBackground,
+        pending.imagePanelOpen,
+      );
       draftRestoringRef.current = false;
       if (!pending.quiet) {
         onDraftSavedRef.current?.("Restored sketch from this browser");
@@ -7528,7 +7550,9 @@ export function DrawCanvas({
       const raster = bgRef.current;
       if (showBackgroundRef.current && url && raster && raster.width > 0) {
         try {
-          const enc = await jpegFromImageUrl(url);
+          // Mirror flips the raster's transform, not the source image.
+          const flipX = raster.matrix.a < 0;
+          const enc = await jpegFromImageUrl(url, undefined, undefined, flipX);
           const b = raster.bounds;
           background = {
             jpeg: enc.jpeg,
@@ -7797,8 +7821,6 @@ export function DrawCanvas({
     };
     const curveClip: { current: CurveClip | null } = { current: null };
     const curveClips: { current: CurveClip[] } = { current: [] };
-    /** Repeated paste steps the copy so it doesn't sit on the original. */
-    let pasteStep = 0;
     /** True until our clipboard write finishes, so a fast Ctrl+V still pastes the curve. */
     let ownCopyPending = false;
     /** One paste uses the in-app copy when writing the clipboard failed. */
@@ -7924,7 +7946,6 @@ export function DrawCanvas({
       const clips = list.map(clipOf);
       curveClips.current = clips;
       curveClip.current = clips[0] ?? null;
-      pasteStep = 0;
       ownCopyPending = true;
       forceInternalPaste = false;
       const svg = curveToSvg(list.map((m) => m.path));
@@ -7948,8 +7969,7 @@ export function DrawCanvas({
 
     const pasteClips = (clips: CurveClip[]) => {
       if (!clips.length) return;
-      pasteStep += 1;
-      const step = new scope.Point(screen(16) * pasteStep, screen(16) * pasteStep);
+      // Paste in place — same position as the copied curves.
       pushUndo();
       const made: PathMeta[] = [];
       for (const clip of clips) {
@@ -7960,7 +7980,6 @@ export function DrawCanvas({
         });
         applyRaw(path, clip.raw, scope);
         path.closed = clip.closed;
-        path.translate(step);
         const meta = adoptPastedPath(path, clip.role === "feature" ? clip : null);
         meta.smooth = clip.smooth.length ? [...clip.smooth] : detectSmoothFlags(path);
         meta.noSimplify = clip.noSimplify;
@@ -8223,6 +8242,9 @@ export function DrawCanvas({
           linkSource: draft.meta.linkSource ?? null,
           mmPerPx: draft.meta.mmPerPx,
           quiet,
+          layer: draft.meta.layer,
+          showBackground: draft.meta.showBackground,
+          imagePanelOpen: draft.meta.imagePanelOpen,
         };
         onImportBgRef.current(blobUrl);
       } else {
@@ -8232,6 +8254,7 @@ export function DrawCanvas({
           draft.meta.stampOwnerId,
           draft.meta.linkSource ?? null,
         );
+        applyDraftView(draft.meta.layer, undefined);
         draftRestoringRef.current = false;
         if (!quiet) onDraftSavedRef.current?.("Restored sketch from this browser");
       }
@@ -8677,7 +8700,12 @@ export function DrawCanvas({
     (scopeRef.current as unknown as ScopeExtras | null)?.__setBgVisible?.(
       showBackground,
     );
+    (scopeRef.current as unknown as ScopeExtras | null)?.__scheduleDraftSave?.();
   }, [showBackground]);
+
+  useEffect(() => {
+    (scopeRef.current as unknown as ScopeExtras | null)?.__scheduleDraftSave?.();
+  }, [traceOpen]);
 
   useEffect(() => {
     (scopeRef.current as unknown as ScopeExtras | null)?.__setBgOpacity?.(
@@ -9913,7 +9941,7 @@ export function DrawCanvas({
                 <ListItemText primary="Remove cutter" />
               </MenuItem>
             )}
-            {ctxMenu.meta.path.closed && !ctxMenu.meta.stampPlate && (
+            {ctxMenu.meta.path.closed && !ctxMenu.meta.plateFromCutter && (
               <>
                 <Divider />
                 <MenuItem
@@ -10008,7 +10036,7 @@ export function DrawCanvas({
                 <ListItemText primary="Remove cutter" />
               </MenuItem>
             )}
-            {ctxMenu.meta.path.closed && !ctxMenu.meta.stampPlate && (
+            {ctxMenu.meta.path.closed && !ctxMenu.meta.plateFromCutter && (
               <>
                 <MenuItem
                   onClick={() => {

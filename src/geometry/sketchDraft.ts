@@ -51,6 +51,12 @@ export type SketchDraftMeta = {
    * `decoupled` must be stored — otherwise the next open would link them again.
    */
   linkSource?: SketchLinkSource;
+  /** Layer being edited when saved (missing in older drafts). */
+  layer?: "cutter" | "stamp";
+  /** Background image visible when saved (missing in older drafts). */
+  showBackground?: boolean;
+  /** Image panel (popup) open when saved (missing in older drafts). */
+  imagePanelOpen?: boolean;
   bgPlace: { x: number; y: number; width: number; height: number } | null;
   /** True when a background blob was stored alongside this draft. */
   hasBackground: boolean;
@@ -208,6 +214,9 @@ async function writeDraft(
     stamp: normalizeStamp(meta.stamp),
     stampOwnerId: meta.stampOwnerId,
     linkSource: meta.linkSource ?? null,
+    layer: meta.layer,
+    showBackground: meta.showBackground,
+    imagePanelOpen: meta.imagePanelOpen,
     bgPlace: meta.bgPlace,
     hasBackground: !!(meta.background && meta.background.size > 0),
   };
